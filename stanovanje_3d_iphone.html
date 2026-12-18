@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="sl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" content="#101820">
+<title>Modern Apartment – 3D raziskovanje</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;font-family:Inter,system-ui,-apple-system,Arial,sans-serif;touch-action:none}canvas{display:block;width:100%;height:100%;touch-action:none}#loading{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(145deg,#17232b,#34434a);color:#fff;z-index:10;text-align:center;padding:24px}#loading .panel{max-width:360px}#loading h1{font-size:25px;letter-spacing:.04em;margin:0 0 8px}#loading p{color:#cbd5d8;line-height:1.5;font-size:14px}#start{border:0;border-radius:999px;background:#d7b889;color:#201a13;font-weight:800;font-size:15px;padding:15px 28px;margin-top:12px;box-shadow:0 8px 25px #0005}#hint{position:fixed;top:env(safe-area-inset-top,12px);left:50%;transform:translateX(-50%);color:#fff;background:#10182099;border:1px solid #ffffff25;border-radius:20px;padding:8px 13px;font-size:11px;letter-spacing:.04em;pointer-events:none;white-space:nowrap}#controls{position:fixed;inset:0;pointer-events:none;display:none}.stick{position:absolute;left:24px;bottom:calc(25px + env(safe-area-inset-bottom));width:116px;height:116px;border-radius:50%;background:#ffffff1c;border:1px solid #ffffff45;pointer-events:auto;touch-action:none;backdrop-filter:blur(4px)}.knob{position:absolute;left:50%;top:50%;width:48px;height:48px;transform:translate(-50%,-50%);border-radius:50%;background:#e8e1d5cc;border:1px solid #fff9;box-shadow:0 3px 12px #0005}.looklabel{position:absolute;right:18px;bottom:calc(35px + env(safe-area-inset-bottom));color:#ffffff9a;font-size:10px;letter-spacing:.12em;text-shadow:0 1px 5px #000;pointer-events:none}#crosshair{position:fixed;left:50%;top:50%;width:4px;height:4px;border-radius:50%;background:#fff8;box-shadow:0 0 4px #000;display:none;pointer-events:none}#toast{position:fixed;left:50%;bottom:calc(160px + env(safe-area-inset-bottom));transform:translateX(-50%);color:#fff;background:#111b;padding:8px 12px;border-radius:18px;font-size:11px;opacity:0;transition:opacity .3s;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="loading"><div class="panel"><h1>MODERNO STANOVANJE</h1><p>Razišči svetlo, sodobno stanovanje v prvoosebnem pogledu.</p><p>Na telefonu: leva palica za hojo, z desno stranjo zaslona obračaj pogled.</p><button id="start">ZAČNI IGRO</button><p style="font-size:11px;margin-top:16px">Za nalaganje 3D-prizora je potrebna internetna povezava.</p></div></div>
+<div id="hint">RAZISKOVANJE STANOVANJA</div><div id="crosshair"></div><div id="controls"><div class="stick" id="stick"><div class="knob" id="knob"></div></div><div class="looklabel">PODRSNI ZA POGLED</div></div><div id="toast"></div>
+<script type="module">
+import * as THREE from 'three';
+let scene,camera,renderer,started=false;const colliders=[];const move={x:0,y:0};let yaw=0,pitch=0,lookPointer=null,lastX=0,lastY=0;let lastTime=0;
+const mat=(color,rough=.8,metal=0)=>new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal});
+const M={wall:mat('#f0eee8'),ceiling:mat('#e9e7e1'),wood:mat('#a8794e'),woodLight:mat('#c39a6b'),oak:mat('#a97948'),darkWood:mat('#60432f'),black:mat('#202326',.35,.35),metal:mat('#777d80',.28,.75),white:mat('#f5f4f0',.38),tile:mat('#e8e8e5',.55),grey:mat('#777b7d'),sofa:mat('#777c80'),fabric:mat('#a5a7a5'),glass:new THREE.MeshPhysicalMaterial({color:'#d9eff5',roughness:.08,metalness:0,transparent:true,opacity:.22,transmission:.25}),green:mat('#496b48'),leaf:mat('#47734a'),screen:mat('#111820',.2,.25),gold:mat('#b38c54',.32,.7)};
+function box(parent,x,y,z,w,h,d,material,opts={}){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);mesh.position.set(x,y,z);if(opts.rx)mesh.rotation.x=opts.rx;if(opts.ry)mesh.rotation.y=opts.ry;if(opts.rz)mesh.rotation.z=opts.rz;mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);if(opts.collide!==false)colliders.push({x,z,w,d});return mesh}
+function cyl(parent,x,y,z,r1,r2,h,material,segments=24){const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,segments),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+function sphere(parent,x,y,z,r,material){const m=new THREE.Mesh(new THREE.SphereGeometry(r,16,12),material);m.position.set(x,y,z);m.castShadow=true;parent.add(m);return m}
+function plane(parent,x,y,z,w,d,material){return box(parent,x,y,z,w,.08,d,material,{collide:false})}
+function wall(x,y,z,w,h,d,material=M.wall){return box(scene,x,y,z,w,h,d,material)}
+function woodFloor(x,z,w,d){box(scene,x,-.08,z,w,.16,d,M.oak,{collide:false});for(let i=0;i<Math.floor(d/.45);i++){let zz=z-d/2+.24+i*.45;box(scene,x,-.0,zz,w,.012,.012,mat('#795638'),{collide:false})}for(let i=0;i<Math.floor(w/1.5);i++){let xx=x-w/2+1+i*1.5;for(let j=0;j<Math.floor(d/1.35);j++)box(scene,xx,-.002,z-d/2+.7+j*1.35,.008,.012,1.3,mat('#8b633d'),{collide:false})}}
+function addPlant(x,z,s=1){const g=new THREE.Group();g.position.set(x,0,z);scene.add(g);cyl(g,0,.32,0,.22,.28,.55,mat('#c5b9a7'));for(let i=0;i<7;i++){let a=i*Math.PI*2/7;let leaf= new THREE.Mesh(new THREE.ConeGeometry(.12,.85,5),M.leaf);leaf.position.set(Math.cos(a)*.22,.85,Math.sin(a)*.22);leaf.rotation.z=-Math.cos(a)*.55;leaf.rotation.x=Math.sin(a)*.5;g.add(leaf)}cyl(g,0,.85,0,.035,.035,.9,M.green);}
+function cabinet(x,y,z,w,h,d,material=M.woodLight){box(scene,x,y,z,w,h,d,material);box(scene,x,y,z+d/2+.012,w*.96,.025,.025,M.gold,{collide:false});for(let i=0;i<Math.max(2,Math.round(w/.55));i++){let xx=x-w/2+(i+.5)*w/Math.max(2,Math.round(w/.55));box(scene,xx,y,z+d/2+.025,.018,h*.5,.018,M.metal,{collide:false})}}
+function door(x,z,width=0.9,height=2.1,rotation=0){let g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=rotation;scene.add(g);box(g,0,height/2,0,width,height,.07,M.darkWood,{collide:false});box(g,0,height/2,.045,width-.09,height-.09,.055,M.wood,{collide:false});for(let i=0;i<5;i++)box(g,0,height/2,(i-2)*.0+.078,width-.18,.012,.008,mat('#8e633e'),{collide:false});cyl(g,width*.34,1.02,.12,.035,.035,.06,M.metal,16).rotation.z=Math.PI/2;box(g,width*.34,1.02,.15,.13,.025,.025,M.metal,{collide:false});return g}
+function createScene(){scene=new THREE.Scene();scene.background=new THREE.Color('#a9c5d5');scene.fog=new THREE.Fog('#a9c5d5',24,48);camera=new THREE.PerspectiveCamera(73,innerWidth/innerHeight,.08,70);camera.position.set(0,1.65,5.05);renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight('#e7f4ff','#75604b',2.0));let sun=new THREE.DirectionalLight('#fff0d6',2.6);sun.position.set(-7,12,5);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-16;sun.shadow.camera.right=16;sun.shadow.camera.top=16;sun.shadow.camera.bottom=-20;scene.add(sun);
+// Apartment shell: hallway, bathroom left, open L-shaped living/kitchen, bedroom at rear.
+woodFloor(0,-1.7,5.2,19.5);woodFloor(0,-5.1,10.8,8.0);woodFloor(0,-14.2,6.2,5.8);
+// outer walls and ceiling
+wall(-5.45,1.5,-4.0,.18,3,13);wall(5.45,1.5,-4.0,.18,3,13);wall(0,1.5,-16.95,11,3,.18);wall(-3.45,1.5,5.85,4.1,3,.18);wall(3.45,1.5,5.85,4.1,3,.18);box(scene,0,3.04,-5.5,11, .12,24.5,M.ceiling,{collide:false});
+// hallway divisions and openings
+wall(2.55,1.5,2.1,.16,3,7.5);wall(-2.55,1.5,2.0,.16,3,7.7);wall(-1.55,1.5,-2.0,2.1,3,.16);wall(1.55,1.5,-2.0,2.1,3,.16);
+// open living area left and right wings; bedroom partition with door opening
+wall(-1.75,1.5,-11.2,7.4,3,.16);wall(4.05,1.5,-11.2,2.8,3,.16);wall(2.5,1.5,-13.1,.16,3,3.8);wall(-.95,1.5,-16.0,4.0,3,.16);
+// entry door and frame
+box(scene,0,1.15,5.78,1.25,2.3,.16,M.darkWood,{collide:false});box(scene,0,1.15,5.68,1.08,2.12,.08,M.wood,{collide:false});box(scene,.43,1.05,5.59,.08,.08,.08,M.metal,{collide:false});box(scene,.53,1.05,5.54,.18,.025,.025,M.metal,{collide:false});
+// hallway furniture
+cabinet(-1.45,.52,3.35,1.55,1.04,.48,M.woodLight);box(scene,-1.45,1.08,3.35,1.6,.06,.52,M.darkWood,{collide:false});box(scene,-1.85,1.14,3.28,.22,.12,.18,M.white,{collide:false});cyl(scene,-1.18,1.19,3.3,.07,.07,.1,M.gold);
+box(scene,1.45,1.35,2.15,1.35,2.7,.58,M.wood);for(let i=0;i<3;i++)box(scene,1.45, .55+i*.82,1.84,1.1,.025,.025,M.gold,{collide:false});
+// bathroom at left side
+box(scene,-3.95,-.08,2.4,3.0,.16,4.2,M.tile,{collide:false});for(let x=-5.3;x<-2.5;x+=.5)for(let z=.5;z<4.4;z+=.5)box(scene,x,.012,z,.012,.012,.48,mat('#c9ccca'),{collide:false});
+// bathroom walls
+wall(-5.42,1.5,2.4,.16,3,4.3);wall(-4.0,1.5,.25,2.9,3,.16);wall(-2.55,1.5,2.1,.16,3,1.3);wall(-2.55,1.5,4.1,.16,3,.8);
+// vanity and sink
+cabinet(-4.85,.48,1.05,.95,.9,.48,M.white);box(scene,-4.85,.98,1.05,1.05,.08,.55,M.white,{collide:false});box(scene,-4.85,1.04,1.05,.55,.06,.32,M.tile,{collide:false});cyl(scene,-4.85,1.16,.91,.025,.025,.22,M.metal);box(scene,-4.85,1.72,.88,.85,.85,.035,M.glass,{collide:false});box(scene,-4.85,1.72,.85,.78,.78,.025,M.white,{collide:false});
+// washing machine
+box(scene,-3.1,.48,1.0,.75,.95,.65,M.white);cyl(scene,-3.1,.48,.665,.27,.27,.035,M.metal,32).rotation.x=Math.PI/2;cyl(scene,-3.1,.48,.69,.22,.22,.04,M.screen,32).rotation.x=Math.PI/2;box(scene,-3.1,.92,.66,.48,.07,.02,M.grey,{collide:false});
+// toilet
+box(scene,-3.05,.25,3.35,.48,.5,.68,M.white);cyl(scene,-3.05,.55,3.25,.25,.25,.15,M.white);box(scene,-3.05,.82,3.62,.45,.52,.18,M.white);
+// shower enclosure
+box(scene,-4.8,.05,3.45,1.0,.08,1.2,M.tile,{collide:false});box(scene,-4.25,1.05,3.45,.035,2.0,1.2,M.glass,{collide:false});box(scene,-4.8,1.05,2.85,1.0,2.0,.035,M.glass,{collide:false});cyl(scene,-4.7,1.85,2.9,.07,.07,.05,M.metal);
+// kitchen along right side of open living room
+for(let i=0;i<4;i++){let z=-2.9-i*.82;box(scene,4.55,.48,z,1.25,.92,.72,M.woodLight);box(scene,4.55,.98,z,1.3,.07,.78,mat('#ddd8cf'));box(scene,4.55,1.03,z,1.2,.025,.68,M.white,{collide:false});box(scene,4.55,.55,z+.37, .018,.55,.018,M.metal,{collide:false});box(scene,4.55,2.55,z,1.25,.82,.42,M.white);box(scene,4.55,2.55,z+.22,1.2,.025,.025,M.gold,{collide:false})}
+// sink, tap, hob and oven
+box(scene,4.5,1.03,-2.9,.55,.035,.42,M.metal,{collide:false});box(scene,4.5,1.05,-2.9,.42,.025,.3,M.black,{collide:false});cyl(scene,4.35,1.23,-3.15,.025,.025,.28,M.metal);box(scene,4.35,1.36,-3.28,.18,.025,.025,M.metal,{collide:false});box(scene,4.5,1.02,-4.55,.75,.035,.55,M.black,{collide:false});for(let x=4.25;x<=4.75;x+=.5)for(let z=-4.75;z<=-4.35;z+=.4)cyl(scene,x,1.045,z,.13,.13,.012,M.metal,32);
+box(scene,4.55,.48,-5.35,1.05,.55,.62,M.black);box(scene,4.55,.5,-5.02,.78,.32,.035,M.screen,{collide:false});for(let i=0;i<4;i++)cyl(scene,4.15+i*.26,.85,-5.02,.045,.045,.035,M.metal,16);
+// fridge
+box(scene,4.55,1.25,-6.45,1.05,2.45,.85,M.white);box(scene,4.55,1.35,-6.0,.96,.012,.025,M.grey,{collide:false});box(scene,4.12,1.35,-6.0,.025,.5,.025,M.metal,{collide:false});
+// dining table and chairs
+box(scene,1.65,.78,-3.5,2.0,.12,1.15,M.woodLight);for(let x of [.85,2.45])for(let z of [-3.9,-3.1])box(scene,x,.38,z,.12,.75,.12,M.darkWood);for(let x of [.45,2.85]){box(scene,x,.55,-3.5,.12,.85,.12,M.darkWood);box(scene,x,.98,-3.5,.55,.08,.55,M.grey)}
+// living rug and sofa
+box(scene,-2.0,.025,-6.8,4.2,.045,2.7,mat('#c5bdb0'),{collide:false});box(scene,-2.0,.48,-7.65,3.6,.75,.85,M.sofa);box(scene,-2.0,1.0,-8.0,3.6,.45,.35,M.sofa);for(let x=-3.25;x<=-.75;x+=1.25)box(scene,x,.88,-7.35,1.05,.35,.72,M.fabric);
+// sofa legs
+for(let x of [-3.5,-.5])for(let z of [-7.95,-7.25])cyl(scene,x,.16,z,.055,.055,.28,M.darkWood);
+box(scene,-2.0,.25,-5.6,1.25,.5,.65,M.woodLight);box(scene,-2.0,.52,-5.6,1.3,.06,.7,M.darkWood);box(scene,-2.0,.92,-5.15,.05,.75,.05,M.black,{collide:false});box(scene,-2.0,.92,-5.2,1.45,.82,.08,M.screen,{collide:false});
+// balcony glazing, panes and balcony
+box(scene,-1.5,1.55,-.0,5.7,2.65,.10,M.glass,{collide:false});for(let x=-4.1;x<=1.1;x+=1.75)box(scene,x,1.55,.08,.045,2.65,.08,M.white,{collide:false});box(scene,-1.5,.08,-.12,5.8,.12,1.8,mat('#c9c8c0'),{collide:false});box(scene,-1.5,.58,-.95,5.8,.08,.08,M.metal,{collide:false});for(let x=-4.3;x<=1.3;x+=1.4)box(scene,x,.34,-.95,.045,.55,.045,M.metal,{collide:false});
+// bedroom
+box(scene,0,-.08,-14.1,6.0,.16,5.7,M.oak,{collide:false});box(scene,-1.05,.48,-14.45,2.55,.65,2.35,M.white);box(scene,-1.05,.88,-15.0,2.55,.18,.85,M.white);box(scene,-1.05,1.02,-14.25,2.45,.18,1.65,mat('#b9b2a7'),{collide:false});for(let x=-2.0;x<0;x+=.95)box(scene,x,.94,-14.25,.85,.12,1.35,M.white,{collide:false});
+// bedroom wardrobe and desk
+box(scene,1.95,1.3,-15.95,2.2,2.6,.65,M.woodLight);for(let x=1.25;x<=2.65;x+=.7)box(scene,x,1.3,-15.6,.025,2.35,.025,M.gold,{collide:false});box(scene,1.8,.78,-12.35,2.3,.12,.85,M.woodLight);for(let x=.85;x<2.8;x+=1.8)box(scene,x,.38,-12.35,.09,.75,.09,M.darkWood);box(scene,1.8,1.0,-12.35,.75,.045,.48,M.black,{collide:false});box(scene,1.8,1.18,-12.35,.62,.035,.4,M.screen,{collide:false});box(scene,1.8,1.42,-12.62,.7,.45,.045,M.screen,{collide:false});box(scene,-2.0,1.1,-11.25,1.5,.85,.08,M.screen,{collide:false});box(scene,-2.0,.55,-11.25,2.2,.55,.5,M.woodLight);
+// large bedroom window and outdoor hint
+box(scene,-2.8,1.75,-16.82,2.7,1.9,.06,M.glass,{collide:false});box(scene,-2.8,1.75,-16.77,.035,1.9,.08,M.white,{collide:false});box(scene,-2.8,1.75,-16.77,2.7,.035,.08,M.white,{collide:false});
+// decor
+addPlant(-3.9,-5.4,.9);addPlant(3.2,-8.2,.9);addPlant(-4.3,-14.8,.8);
+// frames and wall art
+box(scene,3.0,2.0,-9.0,.9,.65,.045,M.darkWood,{collide:false});box(scene,3.0,2.0,-8.96,.82,.57,.02,mat('#b6c8c4'),{collide:false});box(scene,3.0,1.99,-8.93,.35,.25,.015,M.green,{collide:false});
+// exterior sky and ground visible through glass, subtle distant shapes
+let sky=new THREE.Mesh(new THREE.PlaneGeometry(45,28),new THREE.MeshBasicMaterial({color:'#9bc7e5'}));sky.position.set(0,5,-23);scene.add(sky);let ground=new THREE.Mesh(new THREE.PlaneGeometry(45,35),mat('#78936a'));ground.rotation.x=-Math.PI/2;ground.position.set(0,-.1,-12);scene.add(ground);
+}
+function showToast(t){let el=document.getElementById('toast');el.textContent=t;el.style.opacity=1;setTimeout(()=>el.style.opacity=0,1700)}
+function start(){if(started)return;started=true;document.getElementById('loading').style.display='none';document.getElementById('controls').style.display='block';document.getElementById('crosshair').style.display='block';showToast('Leva palica: hoja · Desna stran: pogled');lastTime=performance.now();animate()}
+const stick=document.getElementById('stick'),knob=document.getElementById('knob');let stickId=null,stickRect;
+stick.addEventListener('pointerdown',e=>{stickId=e.pointerId;stick.setPointerCapture(stickId);stickRect=stick.getBoundingClientRect();updateStick(e)});stick.addEventListener('pointermove',e=>{if(e.pointerId===stickId)updateStick(e)});function updateStick(e){let cx=stickRect.left+stickRect.width/2,cy=stickRect.top+stickRect.height/2,dx=e.clientX-cx,dy=e.clientY-cy,l=Math.hypot(dx,dy),max=39;if(l>max){dx=dx/l*max;dy=dy/l*max}knob.style.left=`calc(50% + ${dx}px)`;knob.style.top=`calc(50% + ${dy}px)`;move.x=dx/max;move.y=dy/max}function resetStick(){stickId=null;move.x=move.y=0;knob.style.left='50%';knob.style.top='50%'}stick.addEventListener('pointerup',resetStick);stick.addEventListener('pointercancel',resetStick);
+renderer?.domElement?.addEventListener('pointerdown',()=>{});
+function setupLook(){let el=document.body;el.addEventListener('pointerdown',e=>{if(!started||e.clientX<innerWidth*.42)return;lookPointer=e.pointerId;lastX=e.clientX;lastY=e.clientY});el.addEventListener('pointermove',e=>{if(e.pointerId!==lookPointer)return;let dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;yaw-=dx*.0042;pitch-=dy*.0035;pitch=Math.max(-1.25,Math.min(1.25,pitch))});function end(e){if(e.pointerId===lookPointer)lookPointer=null}el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end)}
+function blocked(x,z){const r=.23;for(const c of colliders){if(Math.abs(x-c.x)<c.w/2+r&&Math.abs(z-c.z)<c.d/2+r)return true}return false}
+function animate(now=performance.now()){requestAnimationFrame(animate);let dt=Math.min((now-lastTime)/1000,.04);lastTime=now;if(started){let forward=-move.y,side=move.x;let speed=2.65;let dx=(Math.sin(yaw)*forward+Math.cos(yaw)*side)*speed*dt;let dz=(Math.cos(yaw)*forward-Math.sin(yaw)*side)*speed*dt;let nx=camera.position.x+dx,nz=camera.position.z+dz;if(!blocked(nx,camera.position.z))camera.position.x=nx;if(!blocked(camera.position.x,nz))camera.position.z=nz;camera.rotation.order='YXZ';camera.rotation.y=yaw;camera.rotation.x=pitch;camera.position.y=1.65}renderer.render(scene,camera)}
+document.getElementById('start').addEventListener('click',start);window.addEventListener('resize',()=>{if(!camera||!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5))});
+createScene();setupLook();renderer.render(scene,camera);
+</script></body></html>
